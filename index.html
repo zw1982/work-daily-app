@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>每日工作安排</title>
+<style>
+:root{
+  --bg:#f4f6f9; --card:#fff; --line:#e3e8ef; --txt:#12233a; --dim:#6b7c93;
+  --brand:#1758d6; --brand2:#0f9d8a; --warn:#d9822b; --bad:#d64545; --ok:#1f9d55;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:14px 12px 90px}
+h1{font-size:19px;margin:0 0 2px}
+.sub{color:var(--dim);font-size:13px;margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+.card h2{font-size:14px;margin:0 0 10px;color:var(--dim);font-weight:600;letter-spacing:.3px}
+label{display:block;font-size:12px;color:var(--dim);margin:0 0 4px}
+input,select,textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 11px;font-size:15px;background:#fbfcfe;color:var(--txt);font-family:inherit}
+input:focus,select:focus,textarea:focus{outline:2px solid #c9ddff;border-color:var(--brand)}
+textarea{min-height:88px;resize:vertical}
+button{border:0;border-radius:11px;padding:11px 14px;font-size:15px;font-weight:600;background:var(--brand);color:#fff;font-family:inherit}
+button.ghost{background:#eef2f8;color:var(--txt)}
+button.ghost2{background:#fff;color:var(--brand);border:1px solid #cfe0ff}
+button.small{padding:8px 11px;font-size:13px;border-radius:9px}
+button:active{transform:scale(.985)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>*{flex:1 1 120px;min-width:0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.grid2>*{min-width:0}
+html,body{overflow-x:hidden}
+.wrap{overflow-wrap:anywhere}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{background:#eef3ff;color:var(--brand);border-radius:20px;padding:5px 11px;font-size:13px;display:flex;gap:6px;align-items:center}
+.chip b{font-weight:600}
+.chip i{cursor:pointer;font-style:normal;color:#8fa4c8}
+.item{border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:9px;background:#fff}
+.item .hd{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.who{font-weight:600;font-size:14px}
+.tag{font-size:12px;color:var(--dim)}
+.task{font-size:15px;font-weight:600;margin-bottom:2px}
+.meta{font-size:12.5px;color:var(--dim)}
+.bar{height:6px;background:#eef1f6;border-radius:6px;overflow:hidden;margin:8px 0 6px}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--brand),var(--brand2));width:0}
+.hint{font-size:12.5px;color:var(--dim);margin-top:6px}
+.linkbox{background:#f7f9fc;border:1px dashed #c9d6e8;border-radius:10px;padding:8px;font-size:12.5px;word-break:break-all;color:#33465f;max-height:96px;overflow:auto}
+.pill{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:20px;background:#eef3ff;color:var(--brand)}
+.pill.ok{background:#e6f6ec;color:var(--ok)}
+.pill.warn{background:#fdf0e2;color:var(--warn)}
+.sticky{position:fixed;left:0;right:0;bottom:0;background:rgba(255,255,255,.96);border-top:1px solid var(--line);padding:10px 12px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px}
+.sticky button{flex:1}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:96px;background:#12233a;color:#fff;padding:10px 16px;border-radius:22px;font-size:13.5px;opacity:0;transition:.25s;pointer-events:none;max-width:88vw;text-align:center}
+.toast.on{opacity:1}
+.hide{display:none!important}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
+details summary{cursor:pointer;color:var(--brand);font-size:13px;padding:4px 0}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ===================== 基础 ===================== */
+const $ = s => document.querySelector(s);
+const REPO = { owner:"zw1982", data:"work-daily-data", app:"work-daily-app" };
+const LS = { token:"wd.token", team:"wd.team", me:"wd.me" };
+
+function toast(msg){
+  const t = $("#toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(t._timer); t._timer = setTimeout(()=>t.classList.remove("on"), 2200);
+}
+function todayStr(){
+  const d = new Date(); const p = n => String(n).padStart(2,"0");
+  return d.getFullYear() + "-" + p(d.getMonth()+1) + "-" + p(d.getDate());
+}
+function esc(s){ return String(s==null?"":s).replace(/[&<>\"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+/* 把对象压成 URL 安全串（UTF-8 + base64url） */
+function encPayload(obj){
+  const bytes = new TextEncoder().encode(JSON.stringify(obj));
+  let bin = ""; for(let i=0;i<bytes.length;i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+function decPayload(str){
+  let s = String(str||"").replace(/-/g,"+").replace(/_/g,"/");
+  while(s.length % 4) s += "=";
+  const bin = atob(s); const bytes = new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+/* 紧凑格式：{d:日期, w:人, t:[[任务,项目,数量,工时,备注]]} */
+function packPerson(day, worker, items){
+  return encPayload({ d: day, w: worker, t: items.map(it=>[it.task||"", it.proj||"", it.qty||"", it.hrs||"", it.note||""]) });
+}
+function unpackPerson(payload){
+  const o = decPayload(payload);
+  return { day:o.d, worker:o.w, items:(o.t||[]).map((a,i)=>({ idx:i+1, task:a[0], proj:a[1], qty:a[2], hrs:a[3], note:a[4], pct:0, done:false, fb:"" })) };
+}
+
+function copyText(text){
+  const done = ()=>toast("已复制，去微信里粘贴发送");
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(done).catch(()=>fallback());
+  } else fallback();
+  function fallback(){
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position="fixed"; ta.style.top="-1000px";
+    document.body.appendChild(ta); ta.select();
+    try{ document.execCommand("copy"); done(); }catch(e){ toast("复制失败，请长按文字手动复制"); }
+    document.body.removeChild(ta);
+  }
+}
+
+/* ===================== GitHub 接口 ===================== */
+async function ghGet(path){
+  const token = localStorage.getItem(LS.token) || "";
+  const r = await fetch(`https://api.github.com/repos/${REPO.owner}/${REPO.data}/contents/${path}`, {
+    headers: token ? { Authorization:"Bearer " + token, Accept:"application/vnd.github+json" } : { Accept:"application/vnd.github+json" }
+  });
+  if(r.status === 404) return null;
+  if(!r.ok) throw new Error("读取失败 " + r.status + " " + (await r.text()).slice(0,120));
+  const j = await r.json();
+  const bin = atob(String(j.content||"").replace(/\n/g,""));
+  const bytes = new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+  return { sha:j.sha, data: JSON.parse(new TextDecoder().decode(bytes)) };
+}
+async function ghPut(path, obj, msg){
+  const token = localStorage.getItem(LS.token) || "";
+  if(!token) throw new Error("还没填 GitHub 令牌");
+  let sha = null;
+  try{ const cur = await ghGet(path); if(cur) sha = cur.sha; }catch(e){}
+  const text = JSON.stringify(obj, null, 2);
+  const bytes = new TextEncoder().encode(text);
+  let bin = ""; for(let i=0;i<bytes.length;i++) bin += String.fromCharCode(bytes[i]);
+  const content = btoa(bin);
+  const body = { message: msg || ("update " + path), content, branch:"main" };
+  if(sha) body.sha = sha;
+  const r = await fetch(`https://api.github.com/repos/${REPO.owner}/${REPO.data}/contents/${path}`, {
+    method:"PUT",
+    headers:{ Authorization:"Bearer " + token, Accept:"application/vnd.github+json", "Content-Type":"application/json" },
+    body: JSON.stringify(body)
+  });
+  if(!r.ok) throw new Error("保存失败 " + r.status + " " + (await r.text()).slice(0,160));
+  return await r.json();
+}
+
+/* ===================== 数据 ===================== */
+let state = {
+  day: todayStr(), team: [], items: [], saved: null
+};
+
+function loadLocal(){
+  try{ const t = JSON.parse(localStorage.getItem(LS.team) || "[]"); if(Array.isArray(t)) state.team = t; }catch(e){}
+  if(!state.team.length) state.team = ["张工","李工","王工"];
+}
+function saveTeam(){ try{ localStorage.setItem(LS.team, JSON.stringify(state.team)); }catch(e){} }
+
+function newId(){ return "i" + Math.random().toString(36).slice(2,8); }
+function addItem(who){
+  state.items.push({ id:newId(), w: who || (state.team[0]||""), task:"", proj:"", qty:"", hrs:"", note:"" });
+}
+
+/* ===================== 管理端 ===================== */
+function renderAdmin(){
+  const hasToken = !!localStorage.getItem(LS.token);
+  const people = state.team;
+  $("#app").innerHTML = `
+    <h1>每日工作安排</h1>
+    <div class="sub">排班发到微信群，工程人员手机填进度，导回来自动汇总</div>
+
+    ${hasToken ? "" : `
+    <div class="card">
+      <h2>① 先填 GitHub 令牌（只存在本机，不上传）</h2>
+      <label>Personal Access Token（fine-grained，仅授权 ${REPO.owner}/${REPO.data} 的 Contents 读写）</label>
+      <input id="tok" placeholder="github_pat_..." autocomplete="off">
+      <div class="row" style="margin-top:8px">
+        <button onclick="saveToken()">保存令牌</button>
+      </div>
+      <div class="hint">生成路径：GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → 只勾选 ${REPO.data} 仓库、Permissions 里 Contents: Read and write。</div>
+    </div>`}
+
+    <div class="card">
+      <h2>② 日期与人员</h2>
+      <div class="grid2">
+        <div><label>日期</label><input type="date" id="day" value="${state.day}"></div>
+        <div><label>人员（逗号分隔）</label><input id="team" value="${esc(people.join("，"))}"></div>
+      </div>
+      <div class="chips" id="chips"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="ghost2 small" onclick="loadDay()">读取这一天</button>
+        <button class="ghost small" onclick="copyYesterday()">复制上一天排班</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>③ 排班（每人一行一条任务）</h2>
+      <div id="editor"></div>
+      <div class="row" style="margin-top:6px">
+        <button class="ghost2 small" onclick="doAdd()">＋ 加一条任务</button>
+        <button class="ghost small" onclick="saveDay()">保存到 GitHub</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>④ 发到微信群（每人一个专链，只显示他本人的活）</h2>
+      <div class="row"><button onclick="makeLinks()">生成分享链接</button></div>
+      <div id="links" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card">
+      <h2>⑤ 收回进度（把群里收到的汇报粘贴进来）</h2>
+      <textarea id="paste" placeholder="把工程人员发回的整段汇报粘贴到这里，可以一次粘多人的"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button onclick="importPaste()">解析并合并</button>
+        <button class="ghost small" onclick="saveDay(true)">合并后保存</button>
+      </div>
+      <div id="imp" class="hint"></div>
+    </div>
+
+    <details class="card">
+      <summary>数据仓库 / 重置</summary>
+      <div class="hint">数据：<span class="mono">${REPO.owner}/${REPO.data}</span><br>页面：<span class="mono">${REPO.owner}/${REPO.app}</span></div>
+      <div class="row" style="margin-top:8px">
+        <button class="ghost small" onclick="clearToken()">清除令牌</button>
+      </div>
+    </details>
+  `;
+  renderChips(); renderEditor();
+  $("#day").onchange = e => { state.day = e.target.value; };
+  $("#team").onchange = e => {
+    state.team = e.target.value.split(/[，,、\s]+/).filter(Boolean);
+    saveTeam(); renderChips(); renderEditor();
+  };
+}
+
+function renderChips(){
+  const box = $("#chips"); if(!box) return;
+  const count = {};
+  state.items.forEach(it => { count[it.w] = (count[it.w]||0)+1; });
+  box.innerHTML = state.team.map(n =>
+    `<span class="chip"><b>${esc(n)}</b>${count[n]?("·"+count[n]+"条"):"·0条"}</span>`
+  ).join("");
+}
+
+function renderEditor(){
+  const box = $("#editor"); if(!box) return;
+  if(!state.items.length){
+    box.innerHTML = `<div class="hint">还没有任务，点下面「＋ 加一条任务」，或者「复制上一天排班」。</div>`;
+    return;
+  }
+  box.innerHTML = state.items.map((it, i) => `
+    <div class="item">
+      <div class="row">
+        <div style="flex:1 1 46%"><label>人员</label>
+          <select data-k="w" data-i="${i}">${state.team.map(n=>`<option ${n===it.w?"selected":""}>${esc(n)}</option>`).join("")}${state.team.indexOf(it.w)<0&&it.w?`<option selected>${esc(it.w)}</option>`:""}</select>
+        </div>
+        <div style="flex:1 1 46%"><label>计划工时(h)</label><input data-k="hrs" data-i="${i}" value="${esc(it.hrs)}" inputmode="decimal"></div>
+      </div>
+      <div style="margin-top:8px"><label>任务 / 工序</label><input data-k="task" data-i="${i}" value="${esc(it.task)}" placeholder="如 粗车外圆、编程、调试"></div>
+      <div class="row" style="margin-top:8px">
+        <div style="flex:1 1 60%"><label>项目 / 零件 / 图号</label><input data-k="proj" data-i="${i}" value="${esc(it.proj)}"></div>
+        <div style="flex:0 1 30%"><label>数量</label><input data-k="qty" data-i="${i}" value="${esc(it.qty)}"></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div style="flex:1"><label>备注</label><input data-k="note" data-i="${i}" value="${esc(it.note)}"></div>
+        <div style="flex:0 0 62px;display:flex;align-items:flex-end"><button class="ghost small" onclick="doDel(${i})" style="width:100%">删除</button></div>
+      </div>
+      ${it.pct!=null&&it.pct!==""?`<div class="meta" style="margin-top:6px">回报：完成 ${esc(it.pct)}% ${it.fb?("· "+esc(it.fb)):""}</div>`:""}
+    </div>`).join("");
+  box.querySelectorAll("[data-k]").forEach(el => {
+    el.oninput = () => { state.items[+el.dataset.i][el.dataset.k] = el.value; };
+    el.onchange = () => { state.items[+el.dataset.i][el.dataset.k] = el.value; renderChips(); };
+  });
+}
+
+function saveToken(){
+  const v = $("#tok").value.trim();
+  if(!v) return toast("请先粘贴令牌");
+  localStorage.setItem(LS.token, v);
+  toast("令牌已保存到本机"); renderAdmin();
+}
+function clearToken(){ localStorage.removeItem(LS.token); toast("已清除"); renderAdmin(); }
+function doAdd(){ addItem(); renderEditor(); renderChips(); }
+function doDel(i){ state.items.splice(i,1); renderEditor(); renderChips(); }
+
+async function loadDay(){
+  const day = state.day;
+  try{
+    const got = await ghGet("data/" + day + ".json");
+    if(!got){ toast(day + " 还没有数据"); return; }
+    const d = got.data;
+    state.items = (d.items||[]).map(it => ({
+      id:it.id||newId(), w:it.w||"", task:it.task||"", proj:it.proj||"",
+      qty:it.qty||"", hrs:it.hrs||"", note:it.note||"",
+      pct:it.pct, fb:it.fb||""
+    }));
+    if(Array.isArray(d.team) && d.team.length) state.team = d.team;
+    renderChips(); renderEditor(); toast("已读取 " + state.items.length + " 条");
+  }catch(e){ toast(e.message); }
+}
+
+async function copyYesterday(){
+  const d = new Date(state.day + "T00:00:00");
+  d.setDate(d.getDate()-1);
+  const p = n => String(n).padStart(2,"0");
+  const prev = d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate());
+  try{
+    const got = await ghGet("data/" + prev + ".json");
+    if(!got){ toast(prev + " 没有排班可复制"); return; }
+    state.items = (got.data.items||[]).map(it => ({ id:newId(), w:it.w, task:it.task, proj:it.proj, qty:it.qty, hrs:it.hrs, note:it.note||"", pct:"", fb:"" }));
+    if(Array.isArray(got.data.team) && got.data.team.length) state.team = got.data.team;
+    renderChips(); renderEditor(); toast("已复制 " + prev + " 的 " + state.items.length + " 条");
+  }catch(e){ toast(e.message); }
+}
+
+async function saveDay(silent){
+  try{
+    const obj = {
+      date: state.day,
+      updated: new Date().toISOString(),
+      team: state.team,
+      items: state.items.map(it => ({
+        id:it.id, w:it.w, task:it.task, proj:it.proj, qty:it.qty, hrs:it.hrs,
+        note:it.note||"", pct:(it.pct===undefined?null:it.pct), fb:it.fb||""
+      }))
+    };
+    await ghPut("data/" + state.day + ".json", obj, "排班 " + state.day);
+    if(!silent) toast("已保存到 GitHub");
+    return true;
+  }catch(e){ toast(e.message); return false; }
+}
+
+function makeLinks(){
+  const base = location.origin + location.pathname;
+  const byMan = {};
+  state.items.forEach(it => { (byMan[it.w] = byMan[it.w]||[]).push(it); });
+  const names = Object.keys(byMan);
+  if(!names.length) return toast("先排班再生成链接");
+  window._links = {};
+  names.forEach(n => { window._links[n] = base + "?t=" + packPerson(state.day, n, byMan[n]); });
+  $("#links").innerHTML = names.map(n => `<div style="margin-bottom:10px">
+      <div class="who">${esc(n)} · ${byMan[n].length} 条</div>
+      <div class="linkbox mono">${esc(window._links[n])}</div>
+      <div class="row" style="margin-top:6px">
+        <button class="ghost2 small" onclick="copyLink('${esc(n)}')">复制链接</button>
+        <button class="ghost small" onclick="openLink('${esc(n)}')">预览</button>
+      </div>
+    </div>`).join("") + `<div class="hint">链接里带的是当天任务数据，打开即看、不用登录；每人只看到他自己的那几条。微信里直接粘贴发送即可。</div>`;
+}
+function copyLink(n){ copyText(window._links[n]); }
+function openLink(n){ window.open(window._links[n], "_blank"); }
+
+/* 解析工程人员发回的汇报文本 */
+function parseReport(text){
+  const out = { name:"", day:"", rows:[] };
+  const t = String(text||"").replace(/\r/g,"");
+  const head = t.match(/(\d{4}-\d{1,2}-\d{1,2})[^\n]*?([\u4e00-\u9fa5A-Za-z]{1,8})/);
+  if(head){ out.day = head[1]; out.name = head[2]; }
+  t.split("\n").forEach(l => {
+    const m = l.match(/^\s*(\d{1,2})[.、)]\s*(.*)$/);
+    if(!m) return;
+    const body = m[2];
+    const pct = body.match(/(\d{1,3})\s*%/);
+    const hrs = body.match(/(\d+(?:\.\d+)?)\s*(?:h|小时|H)/);
+    let note = "";
+    const nm = body.match(/(?:备注)\s*[:：]?\s*(.*)$/);
+    if(nm) note = nm[1].replace(/^[：: ]+/,"").trim();
+    out.rows.push({ idx:+m[1], pct: pct?Math.min(100,+pct[1]):null, hrs: hrs?hrs[1]:null, note, raw:body });
+  });
+  return out;
+}
+
+function importPaste(){
+  const txt = $("#paste").value;
+  if(!txt.trim()) return toast("先粘贴汇报文本");
+  const rep = parseReport(txt);
+  const who = rep.name || "";
+  const targets = state.items.filter(it => !who || it.w === who);
+  let n = 0;
+  rep.rows.forEach(r => {
+    const it = targets[r.idx-1];
+    if(!it) return;
+    if(r.pct != null){ it.pct = r.pct; n++; }
+    if(r.hrs) it.hrs = String(it.hrs || r.hrs);
+    if(r.note) it.fb = (it.fb ? it.fb + "；" : "") + r.note;
+  });
+  renderEditor(); renderChips();
+  $("#imp").innerHTML = `识别到 ${rep.rows.length} 条明细，匹配并更新 ${n} 条${who?("（"+esc(who)+"）"):"（未识别到姓名，按顺序匹配）"}。确认无误后点「合并后保存」。`;
+}
+
+/* ===================== 工人端（微信打开） ===================== */
+function renderWorker(payload, preName){
+  const d = unpackPerson(payload);
+  const me = preName || d.worker;
+  $("#app").innerHTML = `
+    <h1>${esc(me||"我的任务")} · ${esc(d.day)}</h1>
+    <div class="sub">${d.items.length} 条任务 · 填完点最下方「生成汇报」复制发群</div>
+    <div id="list"></div>
+    <div class="sticky">
+      <button onclick="workerReport()">生成汇报</button>
+      <button class="ghost" onclick="scrollTo(0,0)">回到顶部</button>
+    </div>
+  `;
+  $("#list").innerHTML = d.items.map((it, i) => `
+    <div class="card item">
+      <div class="hd">
+        <div>
+          <div class="task">${it.idx}. ${esc(it.task || "(未命名任务)")}</div>
+          <div class="meta">${esc(it.proj||"")}${it.qty?(" · 计划 "+esc(it.qty)):""}${it.hrs?(" · "+esc(it.hrs)+"h"):""}</div>
+          ${it.note?`<div class="meta">要求：${esc(it.note)}</div>`:""}
+        </div>
+      </div>
+      <div class="bar"><i id="b${i}"></i></div>
+      <div class="row">
+        <div style="flex:0 0 96px"><label>完成%</label><input id="p${i}" inputmode="numeric" value="0"></div>
+        <div style="flex:1 1 96px"><label>实际工时</label><input id="h${i}" inputmode="decimal" placeholder="h"></div>
+      </div>
+      <div style="margin-top:8px"><label>情况说明（可选）</label><input id="n${i}" placeholder="如 刀具磨损换刀、等待材料"></div>
+    </div>`).join("");
+
+  d.items.forEach((it, i) => {
+    const p = $("#p"+i), b = $("#b"+i);
+    const upd = () => {
+      let v = Math.max(0, Math.min(100, parseInt(p.value||"0",10) || 0));
+      p.value = v; b.style.width = v + "%";
+    };
+    p.oninput = upd; upd();
+  });
+  window._worker = d;
+}
+
+function workerReport(){
+  const d = window._worker;
+  const lines = [];
+  d.items.forEach((it, i) => {
+    const pct = Math.max(0, Math.min(100, parseInt($("#p"+i).value||"0",10)||0));
+    const hrs = ($("#h"+i).value||"").trim();
+    const note = ($("#n"+i).value||"").trim();
+    let line = `${i+1}. ${it.task||"任务"} —— 完成 ${pct}%`;
+    if(it.proj) line += ` （${it.proj}）`;
+    if(hrs) line += ` 工时${hrs}h`;
+    if(note) line += ` 备注：${note}`;
+    lines.push(line);
+  });
+  const text = `【工作进度】${d.day} ${d.worker}\n` + lines.join("\n");
+  showReport(text);
+}
+
+function showReport(text){
+  const box = document.createElement("div");
+  box.className = "card";
+  box.style.position = "fixed"; box.style.left = "10px"; box.style.right = "10px";
+  box.style.bottom = "76px"; box.style.maxHeight = "70vh"; box.style.overflow = "auto"; box.style.zIndex = 50;
+  box.innerHTML = `
+    <h2>把下面这段发到微信群</h2>
+    <textarea id="rep" style="min-height:160px" readonly>${esc(text)}</textarea>
+    <div class="row" style="margin-top:8px">
+      <button onclick="copyText(document.getElementById('rep').value)">一键复制</button>
+      <button class="ghost" onclick="this.closest('.card').remove()">关闭</button>
+    </div>
+    <div class="hint">复制后回到微信，粘贴发送给主管即可。</div>`;
+  document.body.appendChild(box);
+}
+
+/* ===================== 入口 ===================== */
+(function(){
+  const q = new URLSearchParams(location.search);
+  const payload = q.get("t");
+  if(payload){
+    try{ renderWorker(payload, q.get("w")); }
+    catch(e){ $("#app").innerHTML = `<div class="card">链接不完整或被截断了（微信有时会把超长链接弄断）。请让主管重新发一次链接。</div>`; }
+    return;
+  }
+  loadLocal();
+  renderAdmin();
+})();
+</script>
+</body>
+</html>
